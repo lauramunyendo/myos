@@ -11,7 +11,7 @@ LDFLAGS = -T linker.ld -z norelro --image-base=0x100000
 QEMU = qemu-system-i386
 QEMU_FLAGS = -drive file=disk.img,format=raw,index=0,media=disk \
 	-boot order=c,strict=on -net none -m 64 -no-reboot \
-	-display cocoa,zoom-to-fit=on,show-cursor=on
+	-display cocoa,zoom-to-fit=on,show-cursor=off
 
 .PHONY: all run run-bg test clean
 
@@ -20,7 +20,7 @@ all: disk.img
 boot.o: boot.s
 	nasm -f elf32 boot.s -o boot.o
 
-kernel.o: kernel.c
+kernel.o: kernel.c font8x8.h
 	$(CC) $(CFLAGS) -c kernel.c -o kernel.o
 
 kernel.elf: boot.o kernel.o linker.ld

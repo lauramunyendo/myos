@@ -72,6 +72,7 @@ enum {
 #define K_F3    ((char)0x83)
 #define K_F4    ((char)0x84)
 #define K_F5    ((char)0x85)
+#define K_CAPS  ((char)0x90)
 
 /* ---------- Port I/O ---------- */
 static inline void outb(uint16_t port, uint8_t val) {
@@ -104,12 +105,6 @@ static void kmemcpy(void *dst, const void *src, size_t n) {
     uint8_t *d = dst;
     const uint8_t *s = src;
     for (size_t i = 0; i < n; i++) d[i] = s[i];
-}
-static void kstrcpy(char *dst, const char *src, size_t cap) {
-    size_t i = 0;
-    if (!cap) return;
-    while (src[i] && i + 1 < cap) { dst[i] = src[i]; i++; }
-    dst[i] = 0;
 }
 static void u32_to_dec(uint32_t v, char *out, size_t cap) {
     char tmp[16];
@@ -275,12 +270,12 @@ static void draw_icon(int x, int y, const char *label) {
     fill_rect(x, y, 28, 22, COL_ICON);
     draw_bevel(x, y, 28, 22, 1);
     fill_rect(x + 6, y + 5, 16, 10, COL_TITLE);
-    draw_text(x - 2, y + 24, label, COL_ACCENT, COL_DESK);
+    draw_text(x - 2, y + 24, label, COL_LIGHT, COL_DESK);
 }
 
 static void draw_menubar(void) {
     fill_rect(WIN_X + 1, WIN_Y + TITLE_H + 1, WIN_W - 2, MENUBAR_H, COL_BAR);
-    draw_text(WIN_X + 4, WIN_Y + TITLE_H + 2, "File  Edit  View  Help", COL_TEXT, COL_BAR);
+    draw_text(WIN_X + 4, WIN_Y + TITLE_H + 2, "F1-F5 apps   Esc back/clear", COL_TEXT, COL_BAR);
 }
 
 static void draw_window(const char *title) {
@@ -304,7 +299,7 @@ static void draw_desktop(void) {
     fill_rect(0, 0, GFX_W, 14, COL_BAR);
     hline(0, 14, GFX_W, COL_SHADOW);
     draw_text(4, 3, "MyOS 0.2", COL_TEXT, COL_BAR);
-    draw_text(88, 3, "Start menu · F1-F5 apps", COL_TEXT, COL_BAR);
+    draw_text(80, 3, "Aim orange cursor, or F1-F5", COL_TEXT, COL_BAR);
     if (caps_on) draw_text(260, 3, "CAPS", COL_WARN, COL_BAR);
 
     for (size_t i = 0; i < DESK_ICON_N; i++)
@@ -395,8 +390,12 @@ static int mouse_buttons, mouse_prev_buttons;
 static int mouse_packet_idx, mouse_packet_size = 3;
 static uint8_t mouse_packet[4];
 static int mouse_moved, mouse_clicked, mouse_wheel;
+static int mouse_btn_armed; /* press seen; click fires on release */
 static uint8_t mouse_saved[48];
 static int mouse_cursor_on, mouse_draw_x, mouse_draw_y;
+
+/* Guest pixels per mickey (QEMU relative mouse is sluggish at 1:1). */
+#define MOUSE_SPEED 3
 
 static void mouse_init(void) {
     kbc_flush();
@@ -435,13 +434,18 @@ static void mouse_handle_byte(uint8_t b) {
     if (flags & 0x20) dy -= 256;
     mouse_prev_buttons = mouse_buttons;
     mouse_buttons = flags & 7;
-    if (!(mouse_prev_buttons & 1) && (mouse_buttons & 1)) mouse_clicked = 1;
+    /* Arm on press, fire on release — more reliable than edge-only press. */
+    if (!(mouse_prev_buttons & 1) && (mouse_buttons & 1)) mouse_btn_armed = 1;
+    if ((mouse_prev_buttons & 1) && !(mouse_buttons & 1) && mouse_btn_armed) {
+        mouse_clicked = 1;
+        mouse_btn_armed = 0;
+    }
     if (mouse_packet_size >= 4) {
         int8_t z = (int8_t)mouse_packet[3];
         if (z) mouse_wheel += (z > 0) ? 1 : -1;
     }
-    mouse_acc_x += dx;
-    mouse_acc_y -= dy;
+    mouse_acc_x += dx * MOUSE_SPEED;
+    mouse_acc_y -= dy * MOUSE_SPEED;
     while (mouse_acc_x >= 1) { mouse_x++; mouse_acc_x--; mouse_moved = 1; }
     while (mouse_acc_x <= -1) { mouse_x--; mouse_acc_x++; mouse_moved = 1; }
     while (mouse_acc_y >= 1) { mouse_y++; mouse_acc_y--; mouse_moved = 1; }
@@ -535,7 +539,11 @@ static void kbd_handle_scancode(uint8_t sc) {
     }
     if (sc == 0x2A || sc == 0x36) { shift_down = 1; return; }
     if (sc == 0xAA || sc == 0xB6) { shift_down = 0; return; }
-    if (sc == 0x3A) { caps_on = !caps_on; return; }
+    if (sc == 0x3A) {
+        caps_on = !caps_on;
+        key_push((char)0x90); /* request UI refresh for CAPS indicator */
+        return;
+    }
     if (sc & 0x80) return;
     if (sc == 0x3B) { key_push(K_F1); return; }
     if (sc == 0x3C) { key_push(K_F2); return; }
@@ -550,7 +558,7 @@ static void kbd_handle_scancode(uint8_t sc) {
     key_push(ch);
 }
 static void input_drain(void) {
-    for (int i = 0; i < 64; i++) {
+    for (int i = 0; i < 128; i++) {
         uint8_t st = inb(0x64);
         if (!(st & 1)) break;
         if (st & 0x20) mouse_handle_byte(inb(0x60));
@@ -739,9 +747,30 @@ static int term_max_view(void) {
 }
 static void term_prompt(void) { cmd_len = 0; cmd[0] = 0; }
 static void term_help(void) {
-    term_println("help clear about echo uptime date uname");
-    term_println("whoami free ls hostname ver reboot");
-    term_println("shutdown notes files calc settings");
+    static const char *const lines[] = {
+        "Commands:",
+        "  help       show this list",
+        "  clear      clear the screen",
+        "  about      OS version",
+        "  ver        same as about",
+        "  echo TEXT  print TEXT",
+        "  uptime     tick counter",
+        "  date       show clock date",
+        "  uname      system name",
+        "  whoami     current user",
+        "  hostname   machine name",
+        "  free       memory info",
+        "  ls         list files",
+        "  reboot     restart MyOS",
+        "  shutdown   power off screen",
+        "  notes      open Notes",
+        "  files      open Files",
+        "  calc       open Calculator",
+        "  settings   open Settings",
+        "(PgUp/PgDn to scroll)",
+    };
+    for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]); i++)
+        term_println(lines[i]);
 }
 static void cmd_trim_copy(char *dst, size_t cap) {
     size_t s = 0, e = cmd_len;
@@ -772,17 +801,23 @@ static int term_run_cmd(void) {
     else if (!kstrcmp(name, "hostname"))
         term_println("myos-box");
     else if (!kstrcmp(name, "free"))
-        term_println("mem: 64MiB installed, kernel ~35KiB");
-    else if (!kstrcmp(name, "ls"))
-        term_println("readme.txt  todo.txt  secrets.log  bin/");
-    else if (!kstrcmp(name, "date")) {
-        char clk[8], buf[24];
+        term_println("mem: 64MiB RAM, kernel ~16KiB");
+    else if (!kstrcmp(name, "ls")) {
+        term_println("readme.txt");
+        term_println("todo.txt");
+        term_println("secrets.log");
+        term_println("bin/");
+        term_println("bin/hello");
+    } else if (!kstrcmp(name, "date")) {
+        char clk[8], buf[28];
         format_clock(clk);
-        buf[0]='T'; buf[1]='h'; buf[2]='u'; buf[3]=' ';
-        kstrcpy(buf + 4, clk, 8);
-        size_t n = kstrlen(buf);
-        const char *rest = "  Dec 10 2026";
-        for (size_t i = 0; rest[i] && n + 1 < sizeof(buf); i++) buf[n++] = rest[i];
+        /* Fixed guest calendar day for the toy OS image. */
+        const char *pref = "Fri Dec 11 ";
+        size_t n = 0;
+        while (pref[n] && n + 1 < sizeof(buf)) { buf[n] = pref[n]; n++; }
+        for (size_t j = 0; clk[j] && n + 1 < sizeof(buf); j++) buf[n++] = clk[j];
+        const char *year = " 2026";
+        for (size_t j = 0; year[j] && n + 1 < sizeof(buf); j++) buf[n++] = year[j];
         buf[n] = 0;
         term_println(buf);
     } else if (!kstrcmp(name, "uptime")) {
@@ -914,56 +949,103 @@ static int files_on_key(char ch) {
 }
 
 /* ---------- Calculator ---------- */
-static char calc_disp[24];
-static int calc_len;
+#define CALC_EXPR_CAP 36
+static char calc_expr[CALC_EXPR_CAP];
+static int calc_expr_len;
+static char calc_num[16]; /* current operand text */
+static int calc_num_len;
+static char calc_result[16];
+static int calc_has_result;
 static int32_t calc_acc;
 static char calc_op; /* 0 none, + - * / */
-static int calc_fresh;
+static int calc_fresh; /* next digit replaces current operand */
 
-static void calc_init(void) {
-    calc_disp[0] = '0'; calc_disp[1] = 0;
-    calc_len = 1; calc_acc = 0; calc_op = 0; calc_fresh = 1;
+static char calc_op_glyph(char op) {
+    return (op == '*') ? 'x' : op;
 }
-static int32_t calc_value(void) {
+
+static void calc_expr_reset(void) {
+    calc_expr[0] = 0;
+    calc_expr_len = 0;
+}
+
+static void calc_expr_push_char(char c) {
+    if (calc_expr_len + 1 >= CALC_EXPR_CAP) return;
+    calc_expr[calc_expr_len++] = c;
+    calc_expr[calc_expr_len] = 0;
+}
+
+static void calc_expr_push_str(const char *s) {
+    for (int i = 0; s[i]; i++) calc_expr_push_char(s[i]);
+}
+
+static void calc_set_num_value(int32_t v) {
+    if (v < 0) {
+        calc_num[0] = '-';
+        u32_to_dec((uint32_t)(-v), calc_num + 1, sizeof(calc_num) - 1);
+    } else {
+        u32_to_dec((uint32_t)v, calc_num, sizeof(calc_num));
+    }
+    calc_num_len = (int)kstrlen(calc_num);
+}
+
+static int32_t calc_parse_num(void) {
     int32_t v = 0, sign = 1;
-    for (int i = 0; i < calc_len; i++) {
-        if (calc_disp[i] == '-') sign = -1;
-        else if (calc_disp[i] >= '0' && calc_disp[i] <= '9')
-            v = v * 10 + (calc_disp[i] - '0');
+    for (int i = 0; i < calc_num_len; i++) {
+        if (calc_num[i] == '-') sign = -1;
+        else if (calc_num[i] >= '0' && calc_num[i] <= '9')
+            v = v * 10 + (calc_num[i] - '0');
     }
     return v * sign;
 }
-static void calc_set_value(int32_t v) {
-    if (v < 0) {
-        calc_disp[0] = '-';
-        u32_to_dec((uint32_t)(-v), calc_disp + 1, sizeof(calc_disp) - 1);
-    } else {
-        u32_to_dec((uint32_t)v, calc_disp, sizeof(calc_disp));
-    }
-    calc_len = (int)kstrlen(calc_disp);
-    calc_fresh = 1;
+
+static void calc_init(void) {
+    calc_expr_reset();
+    calc_num[0] = '0'; calc_num[1] = 0; calc_num_len = 1;
+    calc_result[0] = 0;
+    calc_has_result = 0;
+    calc_acc = 0; calc_op = 0; calc_fresh = 1;
 }
-static void calc_apply(void) {
-    int32_t v = calc_value();
+
+static void calc_apply_op(void) {
+    int32_t v = calc_parse_num();
     if (calc_op == '+') calc_acc += v;
     else if (calc_op == '-') calc_acc -= v;
     else if (calc_op == '*') calc_acc *= v;
     else if (calc_op == '/') calc_acc = v ? calc_acc / v : 0;
     else calc_acc = v;
-    calc_set_value(calc_acc);
-    calc_op = 0;
 }
+
+static void calc_draw_fit(int x0, int y, int max_chars, const char *s, uint8_t fg, uint8_t bg) {
+    int n = (int)kstrlen(s);
+    const char *show = s;
+    if (n > max_chars) {
+        show = s + (n - max_chars);
+        n = max_chars;
+    }
+    int dx = x0 + (max_chars - n) * FONT_W;
+    draw_text(dx, y, show, fg, bg);
+}
+
 static void calc_draw(void) {
     draw_window("Calculator");
     fill_rect(BODY_X, BODY_Y, BODY_W, BODY_H, COL_BODY);
-    fill_rect(BODY_X + 8, BODY_Y + 8, BODY_W - 16, 20, COL_LIGHT);
-    draw_bevel(BODY_X + 8, BODY_Y + 8, BODY_W - 16, 20, 0);
-    /* right-align display */
-    int dx = BODY_X + BODY_W - 16 - calc_len * FONT_W;
-    draw_text(dx, BODY_Y + 14, calc_disp, COL_TEXT, COL_LIGHT);
-    const char *hint = "Keys: 0-9 + - * / Enter=  C=clear";
-    draw_text(BODY_X + 8, BODY_Y + 40, hint, COL_SHADOW, COL_BODY);
-    const char *rows[] = {"7 8 9 /", "4 5 6 *", "1 2 3 -", "0 C = +"};
+    int box_x = BODY_X + 8, box_y = BODY_Y + 6;
+    int box_w = BODY_W - 16, box_h = 28;
+    fill_rect(box_x, box_y, box_w, box_h, COL_LIGHT);
+    draw_bevel(box_x, box_y, box_w, box_h, 0);
+
+    int maxc = (box_w - 8) / FONT_W;
+    /* Expression line (what you typed), then current/result line. */
+    if (calc_expr_len)
+        calc_draw_fit(box_x + 4, box_y + 4, maxc, calc_expr, COL_SHADOW, COL_LIGHT);
+    if (calc_has_result)
+        calc_draw_fit(box_x + 4, box_y + 14, maxc, calc_result, COL_TEXT, COL_LIGHT);
+    else
+        calc_draw_fit(box_x + 4, box_y + 14, maxc, calc_num, COL_TEXT, COL_LIGHT);
+
+    draw_text(BODY_X + 8, BODY_Y + 40, "Keys: 0-9 + - x/*/  Enter=  C", COL_SHADOW, COL_BODY);
+    const char *rows[] = {"7 8 9 /", "4 5 6 x", "1 2 3 -", "0 C = +"};
     for (int r = 0; r < 4; r++) {
         int y = BODY_Y + 56 + r * 16;
         for (int c = 0; rows[r][c]; c++) {
@@ -976,30 +1058,90 @@ static void calc_draw(void) {
         }
     }
 }
+
 static void calc_digit(char d) {
+    if (calc_has_result) {
+        /* Start a brand-new expression after a finished result. */
+        calc_init();
+    }
     if (calc_fresh) {
-        calc_disp[0] = d; calc_disp[1] = 0; calc_len = 1; calc_fresh = 0;
+        calc_num[0] = d; calc_num[1] = 0; calc_num_len = 1;
+        calc_fresh = 0;
+        if (!calc_op && !calc_expr_len) {
+            calc_expr_reset();
+            calc_expr_push_char(d);
+        } else {
+            calc_expr_push_char(d);
+        }
         return;
     }
-    if (calc_len >= 10) return;
-    if (calc_len == 1 && calc_disp[0] == '0') {
-        calc_disp[0] = d; return;
+    if (calc_num_len >= 10) return;
+    if (calc_num_len == 1 && calc_num[0] == '0') {
+        calc_num[0] = d;
+        /* Replace trailing 0 in expression */
+        if (calc_expr_len > 0 && calc_expr[calc_expr_len - 1] == '0')
+            calc_expr[calc_expr_len - 1] = d;
+        else
+            calc_expr_push_char(d);
+        return;
     }
-    calc_disp[calc_len++] = d;
-    calc_disp[calc_len] = 0;
+    calc_num[calc_num_len++] = d;
+    calc_num[calc_num_len] = 0;
+    calc_expr_push_char(d);
 }
+
+static void calc_operator(char op) {
+    if (op == 'x' || op == 'X') op = '*';
+    if (calc_has_result) {
+        /* Continue from previous result: "15x..." */
+        calc_set_num_value(calc_acc);
+        calc_expr_reset();
+        calc_expr_push_str(calc_num);
+        calc_has_result = 0;
+        calc_op = 0;
+        calc_fresh = 1;
+    }
+    if (calc_fresh && calc_op && calc_expr_len > 0) {
+        /* Replace pending operator: 3+ → 3x */
+        calc_expr[calc_expr_len - 1] = calc_op_glyph(op);
+        calc_op = op;
+        return;
+    }
+    if (!calc_fresh || !calc_op) {
+        if (calc_op) calc_apply_op();
+        else calc_acc = calc_parse_num();
+    }
+    calc_op = op;
+    calc_fresh = 1;
+    calc_expr_push_char(calc_op_glyph(op));
+}
+
+static void calc_equals(void) {
+    if (calc_has_result) return;
+    if (calc_op) calc_apply_op();
+    else calc_acc = calc_parse_num();
+    calc_op = 0;
+    calc_fresh = 1;
+    calc_set_num_value(calc_acc);
+    if (calc_acc < 0) {
+        calc_result[0] = '-';
+        u32_to_dec((uint32_t)(-calc_acc), calc_result + 1, sizeof(calc_result) - 1);
+    } else {
+        u32_to_dec((uint32_t)calc_acc, calc_result, sizeof(calc_result));
+    }
+    calc_has_result = 1;
+}
+
 static int calc_on_key(char ch) {
     if (ch == 27) { calc_init(); return APP_DESK; }
     if (ch == 'c' || ch == 'C') { calc_init(); return APP_CALC; }
     if (ch >= '0' && ch <= '9') { calc_digit(ch); return APP_CALC; }
-    if (ch == '+' || ch == '-' || ch == '*' || ch == '/') {
-        if (calc_op) calc_apply();
-        else calc_acc = calc_value();
-        calc_op = ch; calc_fresh = 1;
+    if (ch == '+' || ch == '-' || ch == '*' || ch == '/' || ch == 'x' || ch == 'X') {
+        calc_operator(ch);
         return APP_CALC;
     }
     if (ch == '\n' || ch == '=') {
-        calc_apply();
+        calc_equals();
         return APP_CALC;
     }
     return APP_CALC;
@@ -1104,19 +1246,19 @@ static int mouse_handle_click(int app) {
 
     if (app != APP_DESK && hit_close()) return APP_DESK;
 
-    /* Desktop icons */
-    if (app == APP_DESK || mouse_y < WIN_Y || mouse_x < WIN_X) {
+    /* Desktop icons only on the desktop (avoid click-through open windows). */
+    if (app == APP_DESK) {
         for (size_t i = 0; i < DESK_ICON_N; i++) {
             int ix = desk_icons[i].x, iy = desk_icons[i].y;
-            if (mouse_x >= ix && mouse_x < ix + 36 &&
-                mouse_y >= iy && mouse_y < iy + 34)
+            if (mouse_x >= ix - 4 && mouse_x < ix + 44 &&
+                mouse_y >= iy - 2 && mouse_y < iy + 40)
                 return desk_icons[i].app;
         }
     }
 
     /* Calculator button clicks */
     if (app == APP_CALC) {
-        const char *rows[] = {"7 8 9 /", "4 5 6 *", "1 2 3 -", "0 C = +"};
+        const char *rows[] = {"7 8 9 /", "4 5 6 x", "1 2 3 -", "0 C = +"};
         for (int r = 0; r < 4; r++) {
             int y = BODY_Y + 56 + r * 16;
             for (int c = 0; rows[r][c]; c++) {
@@ -1157,13 +1299,16 @@ static void redraw(int app) {
         mouse_cursor_draw();
         return;
     }
+    /* Drain often so PS/2 clicks are not dropped during slow redraws. */
+    input_drain();
     draw_desktop();
+    input_drain();
     if (app == APP_NOTES) notes_draw();
     else if (app == APP_TERM) term_draw();
     else if (app == APP_FILES) files_draw();
     else if (app == APP_CALC) calc_draw();
     else if (app == APP_SETT) sett_draw();
-    /* APP_DESK: icons only */
+    input_drain();
     draw_taskbar(app);
     if (start_open) draw_start_menu();
     mouse_cursor_draw();
@@ -1205,7 +1350,7 @@ void kmain(void) {
     redraw(app);
 
     for (;;) {
-        mouse_moved = mouse_clicked = mouse_wheel = 0;
+        mouse_moved = mouse_wheel = 0;
         input_drain();
         int need = 0;
         char ch;
@@ -1214,7 +1359,7 @@ void kmain(void) {
             while (key_pop(&ch)) {
                 if (ch == '\n') soft_reboot();
             }
-            if (mouse_clicked) soft_reboot();
+            if (mouse_clicked) { mouse_clicked = 0; soft_reboot(); }
             for (volatile int i = 0; i < 2000; i++) {}
             continue;
         }
@@ -1222,6 +1367,7 @@ void kmain(void) {
         if (mouse_wheel) { apply_wheel(app); need = 1; }
 
         while (key_pop(&ch)) {
+            if (ch == K_CAPS) { need = 1; continue; }
             int fn = app_from_fn(ch);
             if (fn >= 0) {
                 app = fn; start_open = 0; need = 1;
@@ -1253,6 +1399,7 @@ void kmain(void) {
         }
 
         if (mouse_clicked) {
+            mouse_clicked = 0;
             int next = mouse_handle_click(app);
             if (next != app) app = next;
             need = 1;

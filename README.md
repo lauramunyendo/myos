@@ -19,12 +19,14 @@ make clean
 
 | App | Open |
 |-----|------|
-| Notes | F1, Start menu, desktop icon |
-| Terminal | F2 |
-| Files | F3 — open virtual files into Notes |
-| Calculator | F4 |
-| Settings | F5 — wallpaper themes |
+| Notes | **F1**, Start, taskbar, or desktop icon |
+| Terminal | **F2** |
+| Files | **F3** — open virtual files into Notes |
+| Calculator | **F4** |
+| Settings | **F5** — wallpaper themes |
 | Desktop | click window **X** |
+
+Mouse: move the **orange guest cursor** onto the target, then click. The macOS pointer is not the OS cursor (QEMU relative mouse). F1–F5 always work.
 
 ## Controls
 
@@ -40,7 +42,9 @@ make clean
 
 ### Terminal commands
 
-`help` `clear` `about` `echo` `uptime` `date` `uname` `whoami` `hostname` `free` `ls` `ver` `reboot` `shutdown` `notes` `files` `calc` `settings`
+Type `help` for a vertical list. Also: `clear`, `about`/`ver`, `echo`, `uptime`,
+`date`, `uname`, `whoami`, `hostname`, `free`, `ls`, `reboot`, `shutdown`,
+`notes`, `files`, `calc`, `settings`.
 
 ## Layout
 

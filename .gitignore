@@ -1,2 +1,7 @@
 *.o
-kernel.bin
+*.bin
+*.elf
+disk.img
+hdd.img
+floppy.img
+/tmp/

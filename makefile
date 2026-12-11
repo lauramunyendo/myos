@@ -11,7 +11,7 @@ LDFLAGS = -T linker.ld -z norelro --image-base=0x100000
 QEMU = qemu-system-i386
 QEMU_FLAGS = -drive file=disk.img,format=raw,index=0,media=disk \
 	-boot order=c,strict=on -net none -m 64 -no-reboot \
-	-display cocoa,zoom-to-fit=on,show-cursor=off
+	-display cocoa,zoom-to-fit=on,show-cursor=off,full-grab=off,left-command-key=off
 
 .PHONY: all run run-bg test clean
 

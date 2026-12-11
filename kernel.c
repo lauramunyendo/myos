@@ -1345,7 +1345,7 @@ void kmain(void) {
     term_init();
     calc_init();
 
-    int app = APP_NOTES;
+    int app = APP_DESK;
     uint32_t last_min = 0xFFFFFFFFu;
     redraw(app);
 

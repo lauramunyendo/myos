@@ -19,6 +19,8 @@ GFX_W, GFX_H = 320, 200
 BODY_X, BODY_Y = 10, 42
 FONT_W, FONT_H = 8, 8
 COL_TEXT, COL_BODY, COL_TITLE, COL_ACCENT = 5, 4, 3, 6
+COL_DESK, COL_BAR, COL_LIGHT, COL_OK = 1, 2, 8, 15
+COL_BTN, COL_BTNON = 11, 12
 
 FONT: dict[str, tuple[int, ...]] = {}
 
@@ -71,6 +73,10 @@ def decode_cell(fb: bytes, x: int, y: int, inv: dict) -> str:
         ({COL_TEXT, COL_ACCENT}, {COL_BODY, COL_TITLE}),
         ({COL_ACCENT}, {COL_TITLE}),
         ({COL_TEXT}, {COL_BODY}),
+        ({COL_TEXT}, {COL_BAR}),
+        ({COL_LIGHT}, {COL_DESK}),
+        ({COL_ACCENT}, {COL_OK, COL_BAR, COL_BTN, COL_BTNON}),
+        ({COL_TEXT}, {COL_BTN, COL_BTNON, COL_BAR}),
     ):
         b = cell_bits_strict(fb, x, y, fg, bg)
         if b is None:
@@ -97,8 +103,9 @@ def screen_text(fb: bytes) -> str:
     body = ocr_region(fb, BODY_X, BODY_Y, 37, 16)
     title = ocr_region(fb, 12, 20, 20, 1)
     bar = ocr_region(fb, 4, 3, 30, 1)
-    task = ocr_region(fb, 10, 188, 30, 1)
-    return "\n".join([bar, title, body, task])
+    task = ocr_region(fb, 6, 188, 30, 1)
+    icons = ocr_region(fb, 12, 48, 12, 8)  # desktop icon labels area
+    return "\n".join([bar, title, body, task, icons])
 
 
 def main() -> int:
@@ -198,9 +205,23 @@ def main() -> int:
         fb = dump_fb(mon)
         check("mode13 framebuffer", len(fb) >= GFX_W * GFX_H, f"len={len(fb)}")
         desk_ok = any(fb[15 * GFX_W + i] == 1 for i in range(GFX_W))
-        body_ok = any(fb[BODY_Y * GFX_W + BODY_X + i] == COL_BODY for i in range(64))
-        check("mode13 colors", desk_ok and body_ok, f"desk={desk_ok} body={body_ok}")
+        icon_ok = any(px == 13 for px in fb)  # COL_ICON
+        bar_ok = any(fb[i] == COL_BAR for i in range(GFX_W * 14))  # top menu bar
+        check(
+            "mode13 colors",
+            desk_ok and icon_ok and bar_ok,
+            f"desk={desk_ok} icon={icon_ok} bar={bar_ok}",
+        )
 
+        text = grab()
+        check(
+            "boots to desktop",
+            "MyOS" in text and ("Notes" in text or "Start" in text),
+            repr(text[:240]),
+        )
+
+        mon("sendkey f1", 0.25)
+        time.sleep(0.35)
         text = grab()
         check("notes welcome", "Welcome to MyOS" in text, repr(text[:200]))
         check(

@@ -1,7 +1,7 @@
 # MyOS
 
 Tiny freestanding x86 OS: MBR boot, VGA Mode 13h desktop GUI, PS/2 keyboard + mouse,
-Notes, Terminal, Files, Calculator, and Settings.
+Notes, Terminal, Files, Calculator, and Settings. Boots to the desktop.
 
 ## Run
 
@@ -27,6 +27,19 @@ make clean
 | Desktop | click window **X** |
 
 Mouse: move the **orange guest cursor** onto the target, then click. The macOS pointer is not the OS cursor (QEMU relative mouse). F1–F5 always work.
+
+### Stuck in fullscreen? (macOS)
+
+MyOS is launched with QEMU `full-grab=off`, so the **Command** key still reaches macOS.
+
+| Escape | What it does |
+|--------|----------------|
+| **⌘⇥ (Cmd+Tab)** | Switch away from QEMU to another app |
+| **⌃⌘F (Ctrl+Cmd+F)** | Exit macOS fullscreen |
+| **⌘⌥Esc (Cmd+Opt+Esc)** | Force Quit → quit QEMU |
+| **Ctrl+Alt+G** | Release mouse grab inside QEMU |
+
+Prefer resizing the window with a corner instead of the green fullscreen button.
 
 ## Controls
 
